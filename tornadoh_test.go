@@ -702,7 +702,7 @@ func TestBootstrapFlagOrdering(t *testing.T) {
 		t.Fatal("-b before any -u should fail")
 	}
 	args, err := serviceArgs(c)
-	if err != nil || !strings.Contains(strings.Join(args, " "), "-u https://a.example/dns-query -b 192.0.2.1,192.0.2.2 -u quad9") {
+	if err != nil || args[0] != "run" || !strings.Contains(strings.Join(args, " "), "-u https://a.example/dns-query -b 192.0.2.1,192.0.2.2 -u quad9") {
 		t.Fatalf("serviceArgs = %v %v", args, err)
 	}
 }

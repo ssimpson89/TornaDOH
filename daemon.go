@@ -235,15 +235,46 @@ func sdNotify(state string) {
 	c.Write([]byte(state))
 }
 
+// pidfiles lists where a background tornadoh's pidfile may be: the one
+// given with -pidfile, else ours and root's (so a plain `tornadoh stop` or
+// `status` finds one started with sudo).
+func pidfiles(c *config) []string {
+	if c.pidfile != "" {
+		return []string{c.pidfile}
+	}
+	own := defaultPath("/run/tornadoh.pid", "tornadoh.pid")
+	if own == "/run/tornadoh.pid" {
+		return []string{own}
+	}
+	return []string{own, "/run/tornadoh.pid"}
+}
+
+// findBackground returns a running background tornadoh, if there is one.
+func findBackground(c *config) (pidfile string, pid int, ok bool) {
+	for _, pf := range pidfiles(c) {
+		if pid, err := readPid(pf); err == nil && isTornadoh(pid) {
+			return pf, pid, true
+		}
+	}
+	return "", 0, false
+}
+
 func stop(c *config) error {
-	if c.pidfile == "" {
-		c.pidfile = defaultPath("/run/tornadoh.pid", "tornadoh.pid")
+	var err error
+	for _, pf := range pidfiles(c) {
+		if _, err = os.Stat(pf); err == nil {
+			c.pidfile = pf
+			break
+		}
+	}
+	if err != nil {
+		if serviceActive("tornadoh") {
+			return errors.New("no background tornadoh found; the installed service is running, stop it with: sudo systemctl stop tornadoh")
+		}
+		return fmt.Errorf("no background tornadoh found (no pidfile at %s)", strings.Join(pidfiles(c), " or "))
 	}
 	pid, err := readPid(c.pidfile)
 	if err != nil {
-		if _, serr := os.Stat(installUnit); serr == nil {
-			return errors.New("no background tornadoh found; the installed service stops with: sudo systemctl stop tornadoh")
-		}
 		return fmt.Errorf("reading pidfile: %w", err)
 	}
 	if !processAlive(pid) {
@@ -261,6 +292,9 @@ func stop(c *config) error {
 			"If that is tornadoh, stop it with: kill %d; if not, delete the stale pidfile", pid, c.pidfile, exe, pid)
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.EPERM) {
+			return fmt.Errorf("tornadoh (pid %d) belongs to another user; run: sudo tornadoh stop", pid)
+		}
 		return fmt.Errorf("signalling pid %d: %w", pid, err)
 	}
 	for i := 0; i < 50; i++ {
@@ -315,7 +349,7 @@ WantedBy=multi-user.target
 
 // serviceArgs rebuilds a foreground command line from the parsed config.
 func serviceArgs(c *config) ([]string, error) {
-	args := []string{"-l", c.listen, "-p", strconv.Itoa(c.port), "-t", c.timeout.String()}
+	args := []string{"run", "-l", c.listen, "-p", strconv.Itoa(c.port), "-t", c.timeout.String()}
 	if c.verbose {
 		args = append(args, "-v")
 	}
@@ -338,7 +372,10 @@ func install(c *config) error {
 		return errors.New("install needs root (sudo tornadoh install ...)")
 	}
 	if _, err := exec.LookPath("systemctl"); err != nil {
-		return errors.New("systemctl not found; run in the foreground or with -d instead")
+		return errors.New("systemctl not found; use tornadoh run or tornadoh run -d instead")
+	}
+	if _, pid, ok := findBackground(&config{}); ok {
+		return fmt.Errorf("a background tornadoh (pid %d) already has the port; stop it first: sudo tornadoh stop", pid)
 	}
 	if _, err := buildUpstreams(c.specs, nil); err != nil { // validate before touching anything
 		return err
