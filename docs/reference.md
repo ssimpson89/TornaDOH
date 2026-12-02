@@ -75,23 +75,44 @@ the binary, so run it again after an upgrade.)
 ./tornadoh -p 5353 -v            # high port, no root or cap needed
 ```
 
-**Background.** Writes a pidfile and a logfile. The command doesn't return
-until the server has bound its port, so bind errors show up in your terminal.
+**Background.** Keeps running after you log out, until `stop` or a reboot.
+The command doesn't return until the server has bound its port, so bind
+errors show up in your terminal.
 
 ```sh
-./tornadoh -d -u quad9
-./tornadoh stop
+sudo ./tornadoh -d -u quad9
+sudo ./tornadoh stop
 ```
 
 As root, the defaults are `/run/tornadoh.pid` and `/var/log/tornadoh.log`.
 Otherwise both go in `$XDG_RUNTIME_DIR` (or `$TMPDIR` if that's unset).
 Override them with `-pidfile` and `-logfile`, and pass the same `-pidfile` to
 `stop`. The log records the names clients look up, so it's created `0640`.
+`stop` checks that the pidfile really names a running tornadoh before
+signalling it.
+
+The log only grows by startup lines and failures (at most one per second),
+unless you add `-v`, which logs every query. To rotate it, use `copytruncate`;
+a background tornadoh ignores SIGHUP, so a `postrotate kill -HUP` does
+nothing:
+
+```
+/var/log/tornadoh.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    copytruncate
+}
+```
+
+To keep it running across reboots, use `install` below instead. Don't run both
+at once: they'd both want port 53.
 
 **systemd.** Copies the binary to `/usr/local/bin`, writes
 `/etc/systemd/system/tornadoh.service` from the flags you give, enables and
-starts the service, then checks that it actually came up (if not, it prints
-the last log lines). The unit runs as a throwaway `DynamicUser` with only
+starts the service, and waits until it has bound its port (if it can't, it
+prints the last log lines). The unit runs as a throwaway `DynamicUser` with only
 `CAP_NET_BIND_SERVICE` and a hardened sandbox. Logs go to the journal.
 
 ```sh

@@ -782,3 +782,37 @@ func FuzzWireHelpers(f *testing.F) {
 		}
 	})
 }
+
+func TestIsTornadoh(t *testing.T) {
+	// The test binary is TornaDOH.test, so it counts as tornadoh.
+	if !isTornadoh(os.Getpid()) {
+		t.Error("our own pid should count")
+	}
+	if isTornadoh(1 << 22) { // above any pid_max
+		t.Error("a pid that doesn't exist counted")
+	}
+}
+
+func TestSdNotify(t *testing.T) {
+	dir, err := os.MkdirTemp("", "sd") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "n")
+	pc, err := net.ListenPacket("unixgram", sock)
+	if err != nil {
+		t.Skip("no unixgram:", err)
+	}
+	defer pc.Close()
+	t.Setenv("NOTIFY_SOCKET", sock)
+	sdNotify("READY=1")
+	buf := make([]byte, 64)
+	pc.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, _, err := pc.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "READY=1" {
+		t.Fatalf("got %q, %v", buf[:n], err)
+	}
+	t.Setenv("NOTIFY_SOCKET", "")
+	sdNotify("READY=1") // no socket: must be a no-op
+}

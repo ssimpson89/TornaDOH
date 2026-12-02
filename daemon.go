@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,9 +21,30 @@ const daemonEnv = "TORNADOH_DAEMON_CHILD"
 func isDaemonChild() bool { return os.Getenv(daemonEnv) == "1" }
 
 // openNoFollow opens a pid/log file without following a symlink, so a
-// planted link can't redirect the write somewhere else.
+// planted link can't redirect the write somewhere else, and refuses a file
+// someone else owns (another user could pre-create it in a shared /tmp).
 func openNoFollow(path string, flag int, mode os.FileMode) (*os.File, error) {
-	return os.OpenFile(path, flag|syscall.O_NOFOLLOW, mode)
+	f, err := os.OpenFile(path, flag|syscall.O_NOFOLLOW, mode)
+	if err != nil {
+		return nil, err
+	}
+	if st, ok := statOwner(f); ok && st != os.Geteuid() {
+		f.Close()
+		return nil, fmt.Errorf("%s belongs to uid %d, not you; remove it or pick another path", path, st)
+	}
+	return f, nil
+}
+
+func statOwner(f *os.File) (int, bool) {
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(st.Uid), true
 }
 
 func writePidfile(path string) error {
@@ -45,7 +69,15 @@ func daemonize(c *config) error {
 	if c.logfile == "" {
 		c.logfile = defaultPath("/var/log/tornadoh.log", "tornadoh.log")
 	}
-	if pid, err := readPid(c.pidfile); err == nil && processAlive(pid) {
+	// The child runs in /, so relative paths have to be made absolute here.
+	var err error
+	if c.pidfile, err = filepath.Abs(c.pidfile); err != nil {
+		return err
+	}
+	if c.logfile, err = filepath.Abs(c.logfile); err != nil {
+		return err
+	}
+	if pid, err := readPid(c.pidfile); err == nil && isTornadoh(pid) {
 		return fmt.Errorf("already running as pid %d (pidfile %s)", pid, c.pidfile)
 	}
 	exe, err := os.Executable()
@@ -75,6 +107,7 @@ func daemonize(c *config) error {
 	cmd.Env = append(os.Environ(), daemonEnv+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, lf, lf
 	cmd.ExtraFiles = []*os.File{wr} // fd 3 in the child
+	cmd.Dir = "/"                   // don't keep the start directory busy
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		wr.Close()
@@ -153,17 +186,49 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// isTornadoh reports whether pid is a running tornadoh. A pidfile left by a
+// killed tornadoh can name a pid the kernel has since given to something
+// else, and stop must never signal that.
+func isTornadoh(pid int) bool {
+	if !processAlive(pid) {
+		return false
+	}
+	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return runtime.GOOS != "linux" // no /proc (macOS): trust the pidfile
+	}
+	return strings.Contains(strings.ToLower(string(comm)), "tornadoh")
+}
+
+// sdNotify tells systemd we're ready when running as a Type=notify service
+// (sd_notify(3); the protocol is one datagram, no library needed).
+func sdNotify(state string) {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return
+	}
+	c, err := net.Dial("unixgram", addr) // Go maps a leading @ to the abstract namespace
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	c.Write([]byte(state))
+}
+
 func stop(c *config) error {
 	if c.pidfile == "" {
 		c.pidfile = defaultPath("/run/tornadoh.pid", "tornadoh.pid")
 	}
 	pid, err := readPid(c.pidfile)
 	if err != nil {
+		if _, serr := os.Stat(installUnit); serr == nil {
+			return errors.New("no background tornadoh found; the installed service stops with: sudo systemctl stop tornadoh")
+		}
 		return fmt.Errorf("reading pidfile: %w", err)
 	}
-	if !processAlive(pid) {
+	if !isTornadoh(pid) {
 		os.Remove(c.pidfile)
-		return fmt.Errorf("pid %d not running (removed stale pidfile)", pid)
+		return fmt.Errorf("tornadoh (pid %d) isn't running; removed the stale pidfile", pid)
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("signalling pid %d: %w", pid, err)
@@ -193,6 +258,7 @@ Before=nss-lookup.target
 Wants=nss-lookup.target
 
 [Service]
+Type=notify
 ExecStart=%s
 Restart=always
 RestartSec=2
@@ -261,23 +327,26 @@ func install(c *config) error {
 		}
 		fmt.Println("installed", installBin)
 	}
+	if _, err := exec.LookPath("restorecon"); err == nil {
+		// SELinux: a binary moved here from a home directory keeps its home
+		// label, and systemd then can't execute it.
+		exec.Command("restorecon", installBin).Run()
+	}
 	unit := fmt.Sprintf(unitTemplate, installBin+" "+strings.Join(args, " "))
 	if err := os.WriteFile(installUnit, []byte(unit), 0o644); err != nil {
 		return err
 	}
 	fmt.Println("wrote", installUnit)
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "tornadoh"}, {"restart", "tornadoh"}} {
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "tornadoh"}} {
 		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %v\n%s", strings.Join(a, " "), err, out)
 		}
 	}
-	// The unit is Type=simple, so restart returns before we've bound the
-	// port. Give it a moment, then make sure it's actually up.
-	time.Sleep(1500 * time.Millisecond)
-	out, _ := exec.Command("systemctl", "is-active", "tornadoh").Output()
-	if state := strings.TrimSpace(string(out)); state != "active" {
+	// Type=notify: restart returns once tornadoh has bound its port, or
+	// fails if it couldn't.
+	if err := exec.Command("systemctl", "restart", "tornadoh").Run(); err != nil {
 		logs, _ := exec.Command("journalctl", "-u", "tornadoh", "-n", "8", "--no-pager", "-o", "cat").CombinedOutput()
-		return fmt.Errorf("service installed but not running (state: %s). Recent log:\n%s", state, logs)
+		return fmt.Errorf("service installed but didn't start. Recent log:\n%s", logs)
 	}
 	fmt.Printf(`tornadoh is running. Check it with:
   systemctl status tornadoh
