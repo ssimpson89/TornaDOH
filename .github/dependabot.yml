@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions: # one PR for all action bumps, so they can't race each other
+        patterns: ["*"]
   - package-ecosystem: gomod
     directory: /
     schedule:
