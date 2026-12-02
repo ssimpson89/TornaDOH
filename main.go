@@ -23,9 +23,10 @@ var version = "dev"
 const usageText = `tornadoh: tiny DNS-over-HTTPS forwarder
 
 Usage:
-  tornadoh [flags]              run in the foreground (good for tmux)
-  tornadoh -d [flags]           run in the background (pidfile + logfile)
-  tornadoh stop                 stop a background instance
+  tornadoh run [flags]          run in the foreground (good for tmux); Ctrl-C stops it
+  tornadoh run -d [flags]       run in the background (pidfile + logfile)
+  tornadoh stop                 stop the background one
+  tornadoh status               is it running, does it answer, does this box use it?
   tornadoh howto                print the commands that point this box's DNS at tornadoh
   tornadoh install [flags]      install + start as a systemd service (root)
   tornadoh uninstall            stop + remove the systemd service (root)
@@ -45,8 +46,8 @@ Flags:
   -p, -port N              listen port, UDP and TCP (default 53)
   -t, -timeout DURATION    time budget per query, all upstreams (default 4s)
   -v, -verbose             log every query
-  -d, -daemon              run in the background
-  -pidfile PATH            default /run/tornadoh.pid as root,
+  -d, -daemon              with run: run in the background
+  -pidfile PATH            for run -d, stop and status; default /run/tornadoh.pid as root,
                            else $XDG_RUNTIME_DIR or $TMPDIR
   -logfile PATH            log for -d; default /var/log/tornadoh.log as root,
                            else next to the pidfile
@@ -156,7 +157,7 @@ func main() {
 	}
 	if err == nil {
 		switch cmd {
-		case "":
+		case "run", "": // bare flags (tornadoh -d ...) still run, as installed units do
 			err = run(c)
 		case "check":
 			err = check(c, fs.Args())
@@ -168,6 +169,8 @@ func main() {
 			err = uninstall()
 		case "stop":
 			err = stop(c)
+		case "status":
+			err = status(c)
 		case "howto":
 			fmt.Print(howto(c))
 		case "version":

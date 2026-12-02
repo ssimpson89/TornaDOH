@@ -27,19 +27,27 @@ var (
 	}
 )
 
+// nameservers lists the nameserver lines of a resolv.conf.
+func nameservers(conf string) []string {
+	var out []string
+	for _, line := range strings.Split(conf, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
+			out = append(out, f[1])
+		}
+	}
+	return out
+}
+
 // onlyNameservers reports whether conf names at least one nameserver and
 // every one of them is in ips.
 func onlyNameservers(conf string, ips ...string) bool {
-	n := 0
-	for _, line := range strings.Split(conf, "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
-			if !slices.Contains(ips, f[1]) {
-				return false
-			}
-			n++
+	ns := nameservers(conf)
+	for _, s := range ns {
+		if !slices.Contains(ips, s) {
+			return false
 		}
 	}
-	return n > 0
+	return len(ns) > 0
 }
 
 // usesResolvedStub reports whether every nameserver is systemd-resolved's

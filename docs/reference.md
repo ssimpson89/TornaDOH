@@ -37,11 +37,11 @@ DoH can't help.
 ## Choosing upstreams
 
 ```sh
-tornadoh                                   # cloudflare (default)
-tornadoh -u quad9
-tornadoh -u cloudflare -u google           # failover, tried in order
-tornadoh -u https://9.9.9.9/dns-query      # custom URL with an IP
-tornadoh -u https://doh.example.com/dns-query -b 192.0.2.10,192.0.2.11
+tornadoh run                                   # cloudflare (default)
+tornadoh run -u quad9
+tornadoh run -u cloudflare -u google           # failover, tried in order
+tornadoh run -u https://9.9.9.9/dns-query      # custom URL with an IP
+tornadoh run -u https://doh.example.com/dns-query -b 192.0.2.10,192.0.2.11
 tornadoh list                              # show the built-in providers
 ```
 
@@ -71,8 +71,8 @@ the binary, so run it again after an upgrade.)
 **Foreground** (tmux, debugging). Logs go to stderr. Ctrl-C stops it.
 
 ```sh
-./tornadoh -v                    # -v logs every query
-./tornadoh -p 5353 -v            # high port, no root or cap needed
+./tornadoh run -v                # -v logs every query
+./tornadoh run -p 5353 -v        # high port, no root or cap needed
 ```
 
 **Background.** Keeps running after you log out, until `stop` or a reboot.
@@ -80,7 +80,8 @@ The command doesn't return until the server has bound its port, so bind
 errors show up in your terminal.
 
 ```sh
-sudo ./tornadoh -d -u quad9
+sudo ./tornadoh run -d -u quad9
+sudo ./tornadoh status
 sudo ./tornadoh stop
 ```
 
@@ -108,6 +109,14 @@ nothing:
 
 To keep it running across reboots, use `install` below instead. Don't run both
 at once: they'd both want port 53.
+
+**Status.** `tornadoh status` changes nothing. It says whether a background
+tornadoh or the service is running, whether anything answers on the listen
+address, and whether this box's resolver actually sends lookups there. It
+exits non-zero when nothing answers, so scripts can use it as a health check.
+`stop` and `status` look for the pidfile in your own directory and in
+`/run/tornadoh.pid`, so a background tornadoh started with sudo is found
+without sudo (stopping it still needs sudo).
 
 **systemd.** Copies the binary to `/usr/local/bin`, writes
 `/etc/systemd/system/tornadoh.service` from the flags you give, enables and

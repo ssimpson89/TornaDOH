@@ -46,7 +46,7 @@ network blocks HTTPS to these providers too, and tornadoh can't help.
 **2. Start it.**
 
 ```sh
-sudo ./tornadoh
+sudo ./tornadoh run
 ```
 
 Leave it running (a `tmux` window works well). Press Ctrl-C to stop it.
@@ -70,12 +70,14 @@ curl -I https://example.com
 
 ## Good to know
 
-- **Pick a different provider:** `sudo ./tornadoh -u quad9` or
+- **Pick a different provider:** `sudo ./tornadoh run -u quad9` or
   `-u google`. Give more than one and it falls back in order:
   `-u cloudflare -u quad9`.
-- **Run it in the background:** `sudo ./tornadoh -d`, and later
+- **Run it in the background:** `sudo ./tornadoh run -d`, and later
   `sudo ./tornadoh stop`. It keeps running after you log out, until you stop
   it or reboot. Its log is `/var/log/tornadoh.log`.
+- **See if it's working:** `./tornadoh status` says whether it's running,
+  whether it answers, and whether your server is actually using it.
 - **Keep it running after a reboot:** `sudo ./tornadoh install` sets it up as
   a system service.
 - **See every option:** `./tornadoh help`.
