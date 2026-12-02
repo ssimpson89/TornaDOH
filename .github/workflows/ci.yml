@@ -29,7 +29,15 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - run: gh pr merge --squash "$PR_URL"
+      # Dependabot often opens several PRs at once. They all pass at about the
+      # same time and race to merge; the losers get "Base branch was
+      # modified". Retry those.
+      - run: |
+          for i in 1 2 3 4 5; do
+            gh pr merge --squash "$PR_URL" && exit 0
+            sleep $((i * 10))
+          done
+          exit 1
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
