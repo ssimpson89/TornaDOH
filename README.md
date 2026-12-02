@@ -32,6 +32,9 @@ public DNS provider (Cloudflare, Quad9 or Google).
    tar xzf tornadoh_*_linux_amd64.tar.gz
    ```
 
+Or with [Homebrew](https://brew.sh) (macOS or Linux):
+`brew install ssimpson89/tap/tornadoh`
+
 ## Use it
 
 **1. Check that the server can reach a provider.**
