@@ -65,7 +65,7 @@ homebrew_casks:
     repository:
       owner: ssimpson89
       name: homebrew-tap
-      token: '{{ index .Env "HOMEBREW_TAP_TOKEN" }}'
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     # Spelled out so snapshots, which don't make a GitHub release, can build it.
     url:
       template: "https://github.com/ssimpson89/TornaDOH/releases/download/{{ .Tag }}/{{ .ArtifactName }}"
