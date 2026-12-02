@@ -1,10 +1,12 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSystemUses(t *testing.T) {
@@ -25,8 +27,14 @@ func TestSystemUses(t *testing.T) {
 }
 
 func TestAskLocalNothingListening(t *testing.T) {
-	// Port 9 (discard) on loopback is closed on any test machine.
-	if _, _, err := askLocal("127.0.0.1:9", 2e9); err == nil || !strings.Contains(err.Error(), "nothing is listening") {
+	// Borrow a free port, then close it so nothing listens there.
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := pc.LocalAddr().String()
+	pc.Close()
+	if _, _, err := askLocal(addr, 2*time.Second); err == nil || !strings.Contains(err.Error(), "nothing is listening") {
 		t.Errorf("got %v", err)
 	}
 }

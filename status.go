@@ -44,7 +44,11 @@ func status(c *config) error {
 	default:
 		fmt.Printf("answering:   yes, on %s (example.com in %dms)\n", addr, ms)
 	}
-	fmt.Printf("system DNS:  %s\n", systemUses(ns))
+	if c.port != 53 {
+		fmt.Printf("system DNS:  no, the system resolver only uses port 53 (this is port %d)\n", c.port)
+	} else {
+		fmt.Printf("system DNS:  %s\n", systemUses(ns))
+	}
 	if err != nil {
 		return fmt.Errorf("nothing answers on %s", addr)
 	}
@@ -103,14 +107,35 @@ func systemUses(ns string) string {
 	case onlyNameservers(string(conf), ns):
 		return "yes, " + resolvPath + " points here"
 	case usesResolvedStub(string(conf)):
-		if link := resolvedLinkFor(ns); link != "" {
+		link := resolvedLinkFor(ns)
+		switch {
+		case link == "":
+		case link == "Global" || resolvedCatchAll(link):
 			return "yes, systemd-resolved sends lookups here (" + link + ")"
+		default:
+			return "partly, systemd-resolved has it on " + link + " but not for all names (no ~. domain); see: tornadoh howto"
 		}
 		return "no, systemd-resolved uses other servers; see: tornadoh howto"
 	case slices.Contains(nameservers(string(conf)), ns):
 		return "partly, " + resolvPath + " lists it alongside other servers"
 	}
 	return "no; see: tornadoh howto"
+}
+
+// resolvedCatchAll reports whether a link (as named by resolvectl, e.g.
+// "Link 2 (ens3)") has the catch-all routing domain "~.".
+func resolvedCatchAll(link string) bool {
+	out, err := exec.Command("resolvectl", "domain").Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, domains, ok := strings.Cut(line, ":")
+		if ok && strings.TrimSpace(name) == link && slices.Contains(strings.Fields(domains), "~.") {
+			return true
+		}
+	}
+	return false
 }
 
 // resolvedLinkFor returns the systemd-resolved link (or "Global") whose DNS

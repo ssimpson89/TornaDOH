@@ -260,13 +260,18 @@ func findBackground(c *config) (pidfile string, pid int, ok bool) {
 }
 
 func stop(c *config) error {
+	// A live tornadoh anywhere wins over a stale file found first.
+	pf, _, ok := findBackground(c)
 	var err error
-	for _, pf := range pidfiles(c) {
-		if _, err = os.Stat(pf); err == nil {
-			c.pidfile = pf
-			break
+	if !ok {
+		for _, f := range pidfiles(c) {
+			if _, err = os.Stat(f); err == nil {
+				pf = f
+				break
+			}
 		}
 	}
+	c.pidfile = pf
 	if err != nil {
 		if serviceActive("tornadoh") {
 			return errors.New("no background tornadoh found; the installed service is running, stop it with: sudo systemctl stop tornadoh")
@@ -374,7 +379,7 @@ func install(c *config) error {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return errors.New("systemctl not found; use tornadoh run or tornadoh run -d instead")
 	}
-	if _, pid, ok := findBackground(&config{}); ok {
+	if _, pid, ok := findBackground(c); ok {
 		return fmt.Errorf("a background tornadoh (pid %d) already has the port; stop it first: sudo tornadoh stop", pid)
 	}
 	if _, err := buildUpstreams(c.specs, nil); err != nil { // validate before touching anything
