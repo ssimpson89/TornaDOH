@@ -150,7 +150,7 @@ func main() {
 		fs.Usage()
 		return
 	case cmd == "":
-		err = fmt.Errorf("flags need a command; to start it: tornadoh run %s", strings.Join(args, " "))
+		err = errors.New("flags need a command; to start it, put run first: tornadoh run [flags]")
 	case c.daemon && cmd != "run":
 		err = errors.New("-d goes with run: tornadoh run -d")
 	case cmd == "check" && fs.NArg() > 1:
