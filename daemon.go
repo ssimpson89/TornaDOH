@@ -190,30 +190,27 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// processExe returns the path of the executable pid is running.
-func processExe(pid int) (string, error) {
+// processName returns the name pid runs under: on Linux /proc/PID/comm (the
+// executable's file name, cut to 15 characters), which anyone may read even
+// for a setcap'd process whose /proc/PID/exe is hidden; elsewhere, ps.
+func processName(pid int) (string, error) {
 	if runtime.GOOS == "linux" {
-		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		return strings.TrimSuffix(exe, " (deleted)"), err // " (deleted)": binary since replaced
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+		return strings.TrimSpace(string(b)), err
 	}
 	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
-	return strings.TrimSpace(string(out)), err
+	return filepath.Base(strings.TrimSpace(string(out))), err
 }
 
-// isTornadoh reports whether pid runs this program: the same executable, or
-// one with the same file name (a copy, or an upgraded binary). A pidfile left
-// by a killed tornadoh can name a pid the kernel has since given to something
-// else, and stop must never signal that.
+// isTornadoh reports whether pid runs this program, by an exact match of its
+// process name with ours (so a renamed copy stopping itself works, and
+// "not-tornadoh" doesn't match). A pidfile left by a killed tornadoh can name
+// a pid the kernel has since given to something else, and stop must never
+// signal that. An unknown name never counts.
 func isTornadoh(pid int) bool {
-	exe, err := processExe(pid)
-	if err != nil || exe == "" {
-		return false
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	return exe == self || filepath.Base(exe) == filepath.Base(self)
+	name, err := processName(pid)
+	self, serr := processName(os.Getpid())
+	return err == nil && serr == nil && name != "" && name == self
 }
 
 // sdNotify tells systemd we're ready when running as a Type=notify service
@@ -249,9 +246,9 @@ func stop(c *config) error {
 	if !isTornadoh(pid) {
 		// Either the pid was reused, or tornadoh runs from a binary with a
 		// different name. Don't guess: signal nothing, delete nothing.
-		exe, _ := processExe(pid)
+		exe, _ := processName(pid)
 		if exe == "" {
-			exe = "unknown"
+			exe = "something unknown"
 		}
 		return fmt.Errorf("pid %d from %s is running %s, not this tornadoh, so it wasn't signalled. "+
 			"If that is tornadoh, stop it with: kill %d; if not, delete the stale pidfile", pid, c.pidfile, exe, pid)
