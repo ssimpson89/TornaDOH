@@ -27,6 +27,10 @@ func TestHowto(t *testing.T) {
 			[]string{"resolvectl", "10.0.0.2", ".pre-tornadoh"}},
 		{"NetworkManager running with dns=none", plain, false, true,
 			[]string{"sudo cp", ".pre-tornadoh"}, []string{"nmcli"}},
+		{"already applied, NetworkManager", "search corp.example\nnameserver 127.0.0.1\n", false, true,
+			[]string{"already points at tornadoh", "nmcli general reload dns-rc"}, []string{"tee", "sudo cp"}},
+		{"already applied, plain file", "search corp.example\nnameserver 127.0.0.1\n", false, false,
+			[]string{"already points at tornadoh", "put back"}, []string{"tee", "sudo cp", "nmcli"}},
 		{"plain file", plain, false, false,
 			[]string{"sudo cp", ".pre-tornadoh", `printf 'search corp.example\nnameserver 127.0.0.1\n' | sudo tee`},
 			[]string{"nmcli", "resolvectl"}},
@@ -70,5 +74,19 @@ func TestHowtoMissingResolvConf(t *testing.T) {
 	if got := howto(&config{listen: "0.0.0.0", port: 5353}); !strings.Contains(got, "Couldn't read") ||
 		!strings.Contains(got, "dig @127.0.0.1") || !strings.Contains(got, "port 53") {
 		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestHowtoAlreadyAppliedWithBackup(t *testing.T) {
+	dir := t.TempDir()
+	oldR, oldActive := resolvPath, serviceActive
+	t.Cleanup(func() { resolvPath, serviceActive = oldR, oldActive })
+	resolvPath = filepath.Join(dir, "resolv.conf")
+	serviceActive = func(string) bool { return false }
+	os.WriteFile(resolvPath, []byte("nameserver 127.0.0.1\n"), 0o644)
+	os.WriteFile(resolvPath+".pre-tornadoh", []byte("nameserver 10.0.0.2\n"), 0o644)
+	got := howto(&config{listen: "127.0.0.1", port: 53})
+	if !strings.Contains(got, "sudo cp "+resolvPath+".pre-tornadoh "+resolvPath) || strings.Contains(got, "tee") {
+		t.Errorf("want only the copy-back undo, got:\n%s", got)
 	}
 }

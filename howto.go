@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -26,13 +27,13 @@ var (
 	}
 )
 
-// usesResolvedStub reports whether every nameserver is systemd-resolved's
-// stub listener, i.e. glibc asks resolved and resolved decides.
-func usesResolvedStub(conf string) bool {
+// onlyNameservers reports whether conf names at least one nameserver and
+// every one of them is in ips.
+func onlyNameservers(conf string, ips ...string) bool {
 	n := 0
 	for _, line := range strings.Split(conf, "\n") {
 		if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
-			if f[1] != "127.0.0.53" && f[1] != "127.0.0.54" {
+			if !slices.Contains(ips, f[1]) {
 				return false
 			}
 			n++
@@ -40,6 +41,10 @@ func usesResolvedStub(conf string) bool {
 	}
 	return n > 0
 }
+
+// usesResolvedStub reports whether every nameserver is systemd-resolved's
+// stub listener, i.e. glibc asks resolved and resolved decides.
+func usesResolvedStub(conf string) bool { return onlyNameservers(conf, "127.0.0.53", "127.0.0.54") }
 
 // defaultIface is the interface holding the IPv4 default route.
 func defaultIface() string {
@@ -95,6 +100,19 @@ func howto(c *config) string {
 			p("  sudo nmcli device reapply %s       # NetworkManager hands its DNS settings back", ifc)
 		} else {
 			p("  sudo networkctl reconfigure %s     # networkd hands its DNS settings back", ifc)
+		}
+	case err == nil && onlyNameservers(string(conf), ns):
+		// Already applied. Printing the steps again would back up our own
+		// file over the real one, so only say how to undo.
+		backup := resolvPath + ".pre-tornadoh"
+		p("%s already points at tornadoh.", resolvPath)
+		if _, serr := os.Stat(backup); serr == nil {
+			p("To undo:\n\n  sudo cp %s %s", backup, resolvPath)
+		} else if nm {
+			p("To undo, have NetworkManager write the file now:\n\n  sudo nmcli general reload dns-rc")
+			p("\nIf NetworkManager doesn't manage DNS here (dns=none), put back the nameserver lines you had.")
+		} else {
+			p("To undo, put back the nameserver lines you had before (there is no %s).", backup)
 		}
 	case err == nil && lerr == nil && fi.Mode()&os.ModeSymlink == 0:
 		lines := strings.Join(newResolvConf(string(conf), ns), `\n`)
