@@ -145,6 +145,14 @@ func main() {
 
 	var err error
 	switch {
+	case cmd == "" && len(args) == 0:
+		fs.SetOutput(os.Stdout) // plain `tornadoh`: show what it does, start nothing
+		fs.Usage()
+		return
+	case cmd == "":
+		err = fmt.Errorf("flags need a command; to start it: tornadoh run %s", strings.Join(args, " "))
+	case c.daemon && cmd != "run":
+		err = errors.New("-d goes with run: tornadoh run -d")
 	case cmd == "check" && fs.NArg() > 1:
 		err = fmt.Errorf("check takes flags first, then one name: tornadoh check -u quad9 example.com")
 	case cmd != "check" && fs.NArg() > 0:
@@ -157,7 +165,7 @@ func main() {
 	}
 	if err == nil {
 		switch cmd {
-		case "run", "": // bare flags (tornadoh -d ...) still run, as installed units do
+		case "run":
 			err = run(c)
 		case "check":
 			err = check(c, fs.Args())
@@ -176,6 +184,7 @@ func main() {
 		case "version":
 			fmt.Println("tornadoh", version)
 		case "help":
+			fs.SetOutput(os.Stdout)
 			fs.Usage()
 		default:
 			err = fmt.Errorf("unknown command %q (try: tornadoh help)", cmd)
