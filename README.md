@@ -74,7 +74,8 @@ curl -I https://example.com
   `-u google`. Give more than one and it falls back in order:
   `-u cloudflare -u quad9`.
 - **Run it in the background:** `sudo ./tornadoh -d`, and later
-  `sudo ./tornadoh stop`.
+  `sudo ./tornadoh stop`. It keeps running after you log out, until you stop
+  it or reboot. Its log is `/var/log/tornadoh.log`.
 - **Keep it running after a reboot:** `sudo ./tornadoh install` sets it up as
   a system service.
 - **See every option:** `./tornadoh help`.

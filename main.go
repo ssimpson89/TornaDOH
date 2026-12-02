@@ -215,9 +215,7 @@ func run(c *config) error {
 	if c.daemon && !child {
 		return daemonize(c)
 	}
-	if c.daemon && c.pidfile == "" {
-		c.pidfile = defaultPath("/run/tornadoh.pid", "tornadoh.pid")
-	}
+	os.Unsetenv(daemonEnv)                // don't pass the marker on to anything we run
 	if os.Getenv("INVOCATION_ID") != "" { // under systemd: journald adds timestamps
 		log.SetFlags(0)
 	}
@@ -244,11 +242,21 @@ func run(c *config) error {
 		if err := writePidfile(c.pidfile); err != nil {
 			return fail(fmt.Errorf("writing pidfile: %w", err))
 		}
-		defer os.Remove(c.pidfile)
+		defer func() {
+			if pid, _ := readPid(c.pidfile); pid == os.Getpid() { // not another instance's
+				os.Remove(c.pidfile)
+			}
+		}()
 	}
-	// SIGHUP is what a closing tmux pane or terminal sends.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	if child {
+		// Detached, nothing sends SIGHUP by accident. A person or logrotate
+		// sending it expects a log reopen, not the box's DNS going away.
+		signal.Ignore(syscall.SIGHUP)
+	} else {
+		signal.Notify(sig, syscall.SIGHUP) // a closing tmux pane or terminal
+	}
 
 	names := make([]string, len(ups))
 	for i, u := range ups {
@@ -270,6 +278,7 @@ func run(c *config) error {
 	if child {
 		notifyParent(nil)
 	}
+	sdNotify("READY=1")
 	if c.port == 53 {
 		log.Printf("the system resolver is not changed; to send this box's lookups here, see: tornadoh howto")
 	}
