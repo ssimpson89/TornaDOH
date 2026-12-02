@@ -209,8 +209,15 @@ func processName(pid int) (string, error) {
 // signal that. An unknown name never counts.
 func isTornadoh(pid int) bool {
 	name, err := processName(pid)
-	self, serr := processName(os.Getpid())
-	return err == nil && serr == nil && name != "" && name == self
+	exe, eerr := os.Executable() // symlinks resolved, like the path -d re-execs
+	if err != nil || eerr != nil || name == "" {
+		return false
+	}
+	self := filepath.Base(exe)
+	if runtime.GOOS == "linux" && len(self) > 15 {
+		self = self[:15] // comm keeps 15 bytes
+	}
+	return name == self
 }
 
 // sdNotify tells systemd we're ready when running as a Type=notify service
