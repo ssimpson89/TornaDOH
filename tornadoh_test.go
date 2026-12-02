@@ -791,6 +791,24 @@ func TestIsTornadoh(t *testing.T) {
 	if isTornadoh(1 << 22) { // above any pid_max
 		t.Error("a pid that doesn't exist counted")
 	}
+	if isTornadoh(1) { // init/launchd: alive, but not us
+		t.Error("pid 1 counted as tornadoh")
+	}
+}
+
+func TestWritePidfileKeepsOthersFiles(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to make a file owned by someone else")
+	}
+	p := filepath.Join(t.TempDir(), "pid")
+	os.WriteFile(p, []byte("keep me\n"), 0o666)
+	os.Chown(p, 65534, 65534)
+	if err := writePidfile(p); err == nil {
+		t.Fatal("wrote into another user's pidfile")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "keep me\n" {
+		t.Errorf("their file was changed to %q", b)
+	}
 }
 
 func TestSdNotify(t *testing.T) {

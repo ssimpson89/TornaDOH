@@ -48,11 +48,15 @@ func statOwner(f *os.File) (int, bool) {
 }
 
 func writePidfile(path string) error {
-	f, err := openNoFollow(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// No O_TRUNC: openNoFollow checks the owner first, and only then do we
+	// empty the file, so someone else's file is refused, not destroyed.
+	f, err := openNoFollow(path, os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(f, os.Getpid())
+	if err = f.Truncate(0); err == nil {
+		_, err = fmt.Fprintln(f, os.Getpid())
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -186,18 +190,30 @@ func processAlive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// isTornadoh reports whether pid is a running tornadoh. A pidfile left by a
-// killed tornadoh can name a pid the kernel has since given to something
+// processExe returns the path of the executable pid is running.
+func processExe(pid int) (string, error) {
+	if runtime.GOOS == "linux" {
+		exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		return strings.TrimSuffix(exe, " (deleted)"), err // " (deleted)": binary since replaced
+	}
+	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// isTornadoh reports whether pid runs this program: the same executable, or
+// one with the same file name (a copy, or an upgraded binary). A pidfile left
+// by a killed tornadoh can name a pid the kernel has since given to something
 // else, and stop must never signal that.
 func isTornadoh(pid int) bool {
-	if !processAlive(pid) {
+	exe, err := processExe(pid)
+	if err != nil || exe == "" {
 		return false
 	}
-	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	self, err := os.Executable()
 	if err != nil {
-		return runtime.GOOS != "linux" // no /proc (macOS): trust the pidfile
+		return false
 	}
-	return strings.Contains(strings.ToLower(string(comm)), "tornadoh")
+	return exe == self || filepath.Base(exe) == filepath.Base(self)
 }
 
 // sdNotify tells systemd we're ready when running as a Type=notify service
@@ -226,9 +242,19 @@ func stop(c *config) error {
 		}
 		return fmt.Errorf("reading pidfile: %w", err)
 	}
-	if !isTornadoh(pid) {
+	if !processAlive(pid) {
 		os.Remove(c.pidfile)
 		return fmt.Errorf("tornadoh (pid %d) isn't running; removed the stale pidfile", pid)
+	}
+	if !isTornadoh(pid) {
+		// Either the pid was reused, or tornadoh runs from a binary with a
+		// different name. Don't guess: signal nothing, delete nothing.
+		exe, _ := processExe(pid)
+		if exe == "" {
+			exe = "unknown"
+		}
+		return fmt.Errorf("pid %d from %s is running %s, not this tornadoh, so it wasn't signalled. "+
+			"If that is tornadoh, stop it with: kill %d; if not, delete the stale pidfile", pid, c.pidfile, exe, pid)
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		return fmt.Errorf("signalling pid %d: %w", pid, err)
